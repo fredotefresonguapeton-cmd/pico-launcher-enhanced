@@ -1,5 +1,6 @@
 #include "common.h"
 #include <array>
+#include <memory>
 #include "picoLoaderBootstrap.h"
 #include "PicoLoaderProcess.h"
 #include "settings/SettingsProcess.h"
@@ -675,14 +676,36 @@ static bool FindNdsBootstrapPath(char* output, u32 outputSize)
     return true;
 }
 
-static bool WriteNdsBootstrapConfig(const char* romPath, const char* appLanguage)
+// All the large working buffers of WriteNdsBootstrapConfig live here instead of on the
+// stack. This function runs on the IO thread, which only has a 4096 byte stack (App.h),
+// and the old locals (six char[256], a char[1536], a File with its 512 byte sector
+// buffer, plus ~512 bytes pushed by f_open) added up to more than that. Same approach as
+// FileOutputStream.h: heap-allocate.
+struct BootstrapConfigBuffers
 {
-    const char* drive = BootstrapDrivePrefix();
     char bootstrapPath[256];
     char configPath[256];
     char romDrivePath[256];
     char saveDrivePath[256];
     char savePath[256];
+    char quitPath[256];
+    char config[1536];
+    File file;
+};
+
+static bool WriteNdsBootstrapConfig(const char* romPath, const char* appLanguage)
+{
+    const char* drive = BootstrapDrivePrefix();
+    auto buffers = std::make_unique<BootstrapConfigBuffers>();
+    // References to the arrays (not pointers) so sizeof() below still gives the array size.
+    char (&bootstrapPath)[256] = buffers->bootstrapPath;
+    char (&configPath)[256] = buffers->configPath;
+    char (&romDrivePath)[256] = buffers->romDrivePath;
+    char (&saveDrivePath)[256] = buffers->saveDrivePath;
+    char (&savePath)[256] = buffers->savePath;
+    char (&quitPath)[256] = buffers->quitPath;
+    char (&config)[1536] = buffers->config;
+    File& file = buffers->file;
     const char* launcherPath = pload_getLauncherPath();
 
     if (!FindNdsBootstrapPath(bootstrapPath, sizeof(bootstrapPath)))
@@ -700,7 +723,6 @@ static bool WriteNdsBootstrapConfig(const char* romPath, const char* appLanguage
     strlcat(savePath, ".sav", sizeof(savePath));
     BootstrapMakeDrivePath(saveDrivePath, sizeof(saveDrivePath), drive, savePath);
 
-    char quitPath[256];
     BootstrapMakeDrivePath(quitPath, sizeof(quitPath), drive, launcherPath ? launcherPath : "");
 
     const bool dsiMode = Environment::IsDsiMode();
@@ -745,7 +767,6 @@ static bool WriteNdsBootstrapConfig(const char* romPath, const char* appLanguage
         guiLanguage = "pt-BR";
     }
 
-    char config[1536];
     mini_snprintf(config, sizeof(config),
         "[NDS-BOOTSTRAP]\n"
         "NDS_PATH = %s\n"
@@ -766,7 +787,6 @@ static bool WriteNdsBootstrapConfig(const char* romPath, const char* appLanguage
         romDrivePath, saveDrivePath, quitPath, bootstrapLanguage,
         dsiMode ? 1 : 0, dsiMode ? 0 : 1, guiLanguage);
 
-    File file;
     if (file.Open(configPath, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK)
     {
         LOG_ERROR("Couldn't open nds-bootstrap.ini for writing\n");
