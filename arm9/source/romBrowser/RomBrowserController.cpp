@@ -878,6 +878,9 @@ static bool WriteNdsBootstrapConfig(const char* romPath, const char* appLanguage
     // BOOST_CPU, CARD_READ_DMA and ASYNC_CARD_READ are written as -1 ("automatic"): nds-bootstrap
     // then picks its own per-game defaults, like other frontends do, instead of the values that
     // used to be forced here. (Experiment for sound problems, e.g. New Super Mario Bros.)
+    // ROMREAD_LED = 1 makes nds-bootstrap blink the DSi WiFi (orange) LED while it reads the ROM,
+    // like TWiLight Menu++ does; -1 for the DMA variant means "same as ROMREAD_LED".
+    // Only has an effect on DSi hardware.
     mini_snprintf(config, sizeof(config),
         "[NDS-BOOTSTRAP]\n"
         "NDS_PATH = %s\n"
@@ -894,7 +897,9 @@ static bool WriteNdsBootstrapConfig(const char* romPath, const char* appLanguage
         "B4DS_MODE = %d\n"
         "GUI_LANGUAGE = %s\n"
         "HOTKEY = 284\n"
-        "LOGGING = 1\n",
+        "LOGGING = 1\n"
+        "ROMREAD_LED = 1\n"
+        "DMA_ROMREAD_LED = -1\n",
         romDrivePath, saveDrivePath, quitPath, bootstrapLanguage,
         dsiMode ? 1 : 0, dsiMode ? 0 : 1, guiLanguage);
 
