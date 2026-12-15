@@ -256,6 +256,10 @@ static void initializeArm7()
     {
         TMIO_init();
         sDsiSdIpcService.Start();
+
+        // Turn the DSi WiFi (orange) LED on, like TWiLight Menu++ does by default
+        // (0x13 = on, 0x12 = off). nds-bootstrap can then blink it while reading the ROM.
+        mcu_writeReg(MCU_REG_WIFI, 0x13);
     }
 
     sDldiIpcService.Start();
