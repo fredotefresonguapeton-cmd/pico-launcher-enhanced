@@ -693,6 +693,109 @@ struct BootstrapConfigBuffers
     File file;
 };
 
+// nds-bootstrap never creates a missing save file: it only looks SAV_PATH up and, when the
+// file does not exist, starts the game with no save at all (which games report as corrupted
+// save data, often in a loop). In Pico Loader mode the loader creates the save itself, so this
+// launcher never had to. Here we do the same as Pico Loader's CardSaveArranger: find the save
+// size for the game in /_pico/savelist.bin (8 byte entries sorted by game code), fall back to
+// 512 KB when the game is not listed, and create the file filled with 0xFF.
+// Existing non-empty saves are never touched.
+// Returns false when the save could not be created; the caller then falls back to Pico Loader.
+static bool EnsureNdsBootstrapSave(const char* romPath, const char* savePath)
+{
+    constexpr u32 defaultSaveSize = 512 * 1024;
+    constexpr u32 maxSaveSize = 32 * 1024 * 1024;
+    constexpr u32 chunkSize = 4096;
+
+    auto file = std::make_unique<File>();
+
+    // Leave an existing save alone (a zero byte file is a leftover of a failed attempt).
+    if (file->Open(savePath, FA_OPEN_EXISTING | FA_READ) == FR_OK)
+    {
+        const bool hasData = file->GetSize() != 0;
+        file->Close();
+        if (hasData)
+            return true;
+    }
+
+    // Game code (offset 0x0C) and NAND backup region start (offset 0x96) from the NDS header.
+    u8 header[0x98];
+    if (file->Open(romPath, FA_OPEN_EXISTING | FA_READ) != FR_OK)
+        return false;
+    const bool headerOk = file->ReadExact(header, sizeof(header));
+    file->Close();
+    if (!headerOk)
+        return false;
+
+    const u32 gameCode = header[0x0C] | (header[0x0D] << 8) | (header[0x0E] << 16) | ((u32)header[0x0F] << 24);
+    const u16 nandBackupRegionStart = header[0x96] | (header[0x97] << 8);
+    if (nandBackupRegionStart != 0)
+    {
+        // DSiWare keeps its data in NAND-style storage, not in a plain .sav file.
+        return true;
+    }
+
+    u32 saveSize = defaultSaveSize;
+    if (file->Open("/_pico/savelist.bin", FA_OPEN_EXISTING | FA_READ) == FR_OK)
+    {
+        u32 low = 0;
+        u32 high = file->GetSize() / 8;
+        while (low < high)
+        {
+            const u32 mid = low + (high - low) / 2;
+            u8 entry[8];
+            if (file->Seek(mid * 8) != FR_OK || !file->ReadExact(entry, sizeof(entry)))
+                break;
+            const u32 entryGameCode = entry[0] | (entry[1] << 8) | (entry[2] << 16) | ((u32)entry[3] << 24);
+            if (entryGameCode == gameCode)
+            {
+                // entry[4] is the save type, entry[5] is log2 of the size (0 = no save).
+                if (entry[5] == 0)
+                    saveSize = 0;
+                else if (entry[5] < 32 && (1u << entry[5]) <= maxSaveSize)
+                    saveSize = 1u << entry[5];
+                break;
+            }
+            if (entryGameCode < gameCode)
+                low = mid + 1;
+            else
+                high = mid;
+        }
+        file->Close();
+    }
+
+    if (saveSize == 0)
+        return true; // the game has no save
+
+    if (file->Open(savePath, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK)
+        return false;
+
+    // Seeking past the end of a new file allocates the whole save at once (contiguous), like
+    // Pico Loader does; then go back and fill it.
+    bool ok = file->Seek(saveSize) == FR_OK && file->Seek(0) == FR_OK;
+    if (ok)
+    {
+        auto buffer = std::make_unique<u8[]>(chunkSize);
+        memset(buffer.get(), 0xFF, chunkSize);
+        for (u32 offset = 0; ok && offset < saveSize; offset += chunkSize)
+        {
+            const u32 count = (saveSize - offset) < chunkSize ? (saveSize - offset) : chunkSize;
+            u32 bytesWritten = 0;
+            ok = file->Write(buffer.get(), count, bytesWritten) == FR_OK && bytesWritten == count;
+        }
+    }
+    if (ok)
+        ok = file->Sync() == FR_OK;
+    file->Close();
+
+    if (!ok)
+    {
+        f_unlink(savePath); // never leave a half written save behind
+        return false;
+    }
+    return true;
+}
+
 static bool WriteNdsBootstrapConfig(const char* romPath, const char* appLanguage)
 {
     const char* drive = BootstrapDrivePrefix();
@@ -721,6 +824,11 @@ static bool WriteNdsBootstrapConfig(const char* romPath, const char* appLanguage
     if (dot)
         *dot = 0;
     strlcat(savePath, ".sav", sizeof(savePath));
+    if (!EnsureNdsBootstrapSave(romPath, savePath))
+    {
+        LOG_ERROR("Couldn't create the save file for nds-bootstrap\n");
+        return false;
+    }
     BootstrapMakeDrivePath(saveDrivePath, sizeof(saveDrivePath), drive, savePath);
 
     BootstrapMakeDrivePath(quitPath, sizeof(quitPath), drive, launcherPath ? launcherPath : "");
