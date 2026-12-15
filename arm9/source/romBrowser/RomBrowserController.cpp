@@ -693,6 +693,66 @@ struct BootstrapConfigBuffers
     File file;
 };
 
+// Decides where the .sav of a ROM lives, so saves that already exist are found. This follows
+// the TWiLight Menu++ convention (<rom folder>/saves/<rom name>.sav) as well as a .sav next to
+// the ROM:
+//   1. a non-empty <rom folder>/saves/<name>.sav            -> use it
+//   2. a non-empty <rom folder>/<name>.sav                  -> use it
+//   3. no save yet, and the ROM folder has a "saves" folder -> create it in "saves"
+//   4. otherwise                                            -> create it next to the ROM
+static void BuildBootstrapSavePath(const char* romPath, char* savePath, u32 savePathSize)
+{
+    struct Scratch
+    {
+        char beside[256];
+        char inSaves[256];
+        char savesDir[256];
+        FILINFO info;
+        File file;
+    };
+    auto scratch = std::make_unique<Scratch>();
+
+    const char* nameStart = strrchr(romPath, '/');
+    nameStart = nameStart ? nameStart + 1 : romPath;
+    u32 dirLen = nameStart - romPath; // folder part including the trailing '/'
+    if (dirLen > 200)
+        dirLen = 200;
+
+    // <folder>/<name>.sav
+    StringUtil::Copy(scratch->beside, romPath, sizeof(scratch->beside));
+    char* dot = strrchr(scratch->beside, '.');
+    if (dot && dot >= scratch->beside + dirLen)
+        *dot = 0;
+    strlcat(scratch->beside, ".sav", sizeof(scratch->beside));
+
+    // <folder>/saves/<name>.sav and the "saves" folder itself
+    memcpy(scratch->savesDir, romPath, dirLen);
+    scratch->savesDir[dirLen] = 0;
+    strlcat(scratch->savesDir, "saves", sizeof(scratch->savesDir));
+    StringUtil::Copy(scratch->inSaves, scratch->savesDir, sizeof(scratch->inSaves));
+    strlcat(scratch->inSaves, "/", sizeof(scratch->inSaves));
+    strlcat(scratch->inSaves, scratch->beside + dirLen, sizeof(scratch->inSaves));
+
+    const char* chosen = scratch->beside;
+    auto hasData = [&scratch](const char* path)
+    {
+        if (scratch->file.Open(path, FA_OPEN_EXISTING | FA_READ) != FR_OK)
+            return false;
+        const bool result = scratch->file.GetSize() != 0;
+        scratch->file.Close();
+        return result;
+    };
+
+    if (hasData(scratch->inSaves))
+        chosen = scratch->inSaves;
+    else if (hasData(scratch->beside))
+        chosen = scratch->beside;
+    else if (f_stat(scratch->savesDir, &scratch->info) == FR_OK && (scratch->info.fattrib & AM_DIR))
+        chosen = scratch->inSaves;
+
+    StringUtil::Copy(savePath, chosen, savePathSize);
+}
+
 // nds-bootstrap never creates a missing save file: it only looks SAV_PATH up and, when the
 // file does not exist, starts the game with no save at all (which games report as corrupted
 // save data, often in a loop). In Pico Loader mode the loader creates the save itself, so this
@@ -819,11 +879,7 @@ static bool WriteNdsBootstrapConfig(const char* romPath, const char* appLanguage
     mini_snprintf(configPath, sizeof(configPath), "/_nds/nds-bootstrap.ini");
     BootstrapMakeDrivePath(romDrivePath, sizeof(romDrivePath), drive, romPath);
 
-    StringUtil::Copy(savePath, romPath, sizeof(savePath));
-    char* dot = strrchr(savePath, '.');
-    if (dot)
-        *dot = 0;
-    strlcat(savePath, ".sav", sizeof(savePath));
+    BuildBootstrapSavePath(romPath, savePath, sizeof(savePath));
     if (!EnsureNdsBootstrapSave(romPath, savePath))
     {
         LOG_ERROR("Couldn't create the save file for nds-bootstrap\n");
