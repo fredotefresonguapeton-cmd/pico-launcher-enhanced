@@ -875,21 +875,21 @@ static bool WriteNdsBootstrapConfig(const char* romPath, const char* appLanguage
         guiLanguage = "pt-BR";
     }
 
-    // BOOST_CPU, CARD_READ_DMA and ASYNC_CARD_READ are written as -1 ("automatic"): nds-bootstrap
-    // then picks its own per-game defaults, like other frontends do, instead of the values that
-    // used to be forced here. (Experiment for sound problems, e.g. New Super Mario Bros.)
-    // ROMREAD_LED = 1 makes nds-bootstrap blink the DSi WiFi (orange) LED while it reads the ROM,
-    // like TWiLight Menu++ does; -1 for the DMA variant means "same as ROMREAD_LED".
-    // Only has an effect on DSi hardware.
+    // BOOST_CPU, CARD_READ_DMA and ASYNC_CARD_READ use the same explicit values that
+    // TWiLight Menu++ writes for New Super Mario Bros on a DSi (0 / 1 / 1), so both frontends
+    // hand the same settings to nds-bootstrap.
+    // ROMREAD_LED = 0: nds-bootstrap does not touch the DSi WiFi (orange) LED, so it stays as the
+    // launcher menu left it (on). With 1 it would switch it off at game start and only light it
+    // while reading the ROM.
     mini_snprintf(config, sizeof(config),
         "[NDS-BOOTSTRAP]\n"
         "NDS_PATH = %s\n"
         "SAV_PATH = %s\n"
         "QUIT_PATH = %s\n"
-        "BOOST_CPU = -1\n"
+        "BOOST_CPU = 0\n"
         "BOOST_VRAM = 0\n"
-        "CARD_READ_DMA = -1\n"
-        "ASYNC_CARD_READ = -1\n"
+        "CARD_READ_DMA = 1\n"
+        "ASYNC_CARD_READ = 1\n"
         "LANGUAGE = %d\n"
         "REGION = -1\n"
         "USE_ROM_REGION = 1\n"
@@ -898,7 +898,7 @@ static bool WriteNdsBootstrapConfig(const char* romPath, const char* appLanguage
         "GUI_LANGUAGE = %s\n"
         "HOTKEY = 284\n"
         "LOGGING = 1\n"
-        "ROMREAD_LED = 1\n"
+        "ROMREAD_LED = 0\n"
         "DMA_ROMREAD_LED = -1\n",
         romDrivePath, saveDrivePath, quitPath, bootstrapLanguage,
         dsiMode ? 1 : 0, dsiMode ? 0 : 1, guiLanguage);
