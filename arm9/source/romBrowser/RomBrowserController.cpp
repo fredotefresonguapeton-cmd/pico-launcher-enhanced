@@ -875,15 +875,18 @@ static bool WriteNdsBootstrapConfig(const char* romPath, const char* appLanguage
         guiLanguage = "pt-BR";
     }
 
+    // BOOST_CPU, CARD_READ_DMA and ASYNC_CARD_READ are written as -1 ("automatic"): nds-bootstrap
+    // then picks its own per-game defaults, like other frontends do, instead of the values that
+    // used to be forced here. (Experiment for sound problems, e.g. New Super Mario Bros.)
     mini_snprintf(config, sizeof(config),
         "[NDS-BOOTSTRAP]\n"
         "NDS_PATH = %s\n"
         "SAV_PATH = %s\n"
         "QUIT_PATH = %s\n"
-        "BOOST_CPU = 0\n"
+        "BOOST_CPU = -1\n"
         "BOOST_VRAM = 0\n"
-        "CARD_READ_DMA = 1\n"
-        "ASYNC_CARD_READ = 0\n"
+        "CARD_READ_DMA = -1\n"
+        "ASYNC_CARD_READ = -1\n"
         "LANGUAGE = %d\n"
         "REGION = -1\n"
         "USE_ROM_REGION = 1\n"
