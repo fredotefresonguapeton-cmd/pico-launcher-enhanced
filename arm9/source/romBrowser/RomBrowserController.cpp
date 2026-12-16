@@ -975,6 +975,53 @@ static bool WriteNdsBootstrapConfig(const char* romPath, const char* appLanguage
     return true;
 }
 
+// Tells homebrew apart from commercial games, using the same test as TWiLight Menu++: a ROM is
+// commercial when the first instructions of its ARM9 entry point match the Nintendo SDK startup
+// code, and homebrew otherwise. nds-bootstrap only runs commercial games, so homebrew (GBA/NES/
+// SNES/PS1 emulators, ports, ...) has to go straight to Pico Loader. When the file can't be read
+// this returns false, which keeps the previous behavior (use nds-bootstrap).
+static bool IsHomebrewNds(const char* romPath)
+{
+    auto file = std::make_unique<File>();
+    if (file->Open(romPath, FA_OPEN_EXISTING | FA_READ) != FR_OK)
+        return false;
+
+    u8 header[0x30];
+    if (!file->ReadExact(header, sizeof(header)))
+        return false;
+
+    u32 arm9RomOffset, arm9ExecuteAddress, arm9Destination;
+    memcpy(&arm9RomOffset, header + 0x20, 4);
+    memcpy(&arm9ExecuteAddress, header + 0x24, 4);
+    memcpy(&arm9Destination, header + 0x28, 4);
+
+    // "Battle of Giants: Mutant Insects" (BIG) runs some code before the SDK startup code.
+    const bool isBig = memcmp(header + 0x0C, "BIG", 3) == 0;
+    const u32 entry = isBig ? 0x02000800 : arm9ExecuteAddress;
+    if (entry < arm9Destination)
+        return false;
+
+    if (file->Seek(arm9RomOffset + (entry - arm9Destination)) != FR_OK)
+        return false;
+    u32 sig[4];
+    if (!file->ReadExact(sig, sizeof(sig)))
+        return false;
+
+    if ((sig[0] == 0xE3A0C301 || (sig[0] >= 0xEA000000 && sig[0] < 0xEC000000)) && sig[1] == 0xE58CC208)
+    {
+        if (sig[2] >= 0xEB000000 && sig[2] < 0xEC000000 && sig[3] >= 0xE3A00000 && sig[3] < 0xE3A01000)
+            return false; // SDK 2 and TWL SDK 5
+        if (sig[2] == 0xE1DC00B6 && sig[3] == 0xE3500000)
+            return false; // SDK 3-5
+        if (sig[2] == 0xEAFFFFFF && sig[3] == 0xE1DC00B6)
+            return false; // SDK 4 (HM DS Cute)
+    }
+    if (memcmp(header + 0x0C, "HNA", 3) == 0)
+        return false; // modcrypted commercial title
+
+    return true;
+}
+
 void RomBrowserController::SetPicoLoaderParams() const
 {
     auto loadParams = pload_getLoadParams();
@@ -985,7 +1032,8 @@ void RomBrowserController::SetPicoLoaderParams() const
     const auto& appSettings = _appSettingsService->GetAppSettings();
     const bool useBootstrap = !strcasecmp(appSettings.launcher.GetString(), "bootstrap")
         && _triggerFileInfo.GetFileType()->GetShortName()
-        && !strcasecmp(_triggerFileInfo.GetFileType()->GetShortName(), "nds");
+        && !strcasecmp(_triggerFileInfo.GetFileType()->GetShortName(), "nds")
+        && !IsHomebrewNds(_navigatePath); // homebrew apps can't run through nds-bootstrap
 
     if (useBootstrap)
     {
@@ -1119,7 +1167,8 @@ void RomBrowserController::LoadCheats() const
     const auto& appSettings = _appSettingsService->GetAppSettings();
     const bool useBootstrap = !strcasecmp(appSettings.launcher.GetString(), "bootstrap")
         && _triggerFileInfo.GetFileType()->GetShortName()
-        && !strcasecmp(_triggerFileInfo.GetFileType()->GetShortName(), "nds");
+        && !strcasecmp(_triggerFileInfo.GetFileType()->GetShortName(), "nds")
+        && !IsHomebrewNds(_navigatePath); // homebrew apps can't run through nds-bootstrap
 
     if (useBootstrap)
     {
